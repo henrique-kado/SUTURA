@@ -26,7 +26,8 @@ Hardware constraints this driver has to live with:
 import logging
 import math
 import threading
-from typing import Callable
+from collections.abc import Callable, Sequence
+from typing import Any, Protocol
 
 from sutura.drivers.base_driver import BaseArmDriver
 from sutura.drivers.joint_limits import (
@@ -37,7 +38,25 @@ from sutura.drivers.joint_limits import (
 )
 
 
-def _default_client_factory():
+class _NiryoClient(Protocol):
+    """The part of pyniryo 1.0.5 `NiryoRobot` that this driver uses (structural type).
+
+    Declared here so that the module does not import pyniryo at load time and still
+    type-checks. Parameters are positional-only: the real names are not part of the contract.
+    """
+
+    def connect(self, ip_address: str, /) -> object: ...
+    def need_calibration(self) -> bool: ...
+    def calibrate_auto(self) -> object: ...
+    def set_learning_mode(self, enabled: bool, /) -> object: ...
+    def set_arm_max_velocity(self, percent: int, /) -> object: ...
+    def move_joints(self, joints: Sequence[float], /) -> object: ...
+    def move_to_home_pose(self) -> object: ...
+    def get_joints(self) -> Any: ...  # list of floats in 1.0.5, JointsPosition in newer versions
+    def close_connection(self) -> object: ...
+
+
+def _default_client_factory() -> _NiryoClient:
     # Imported lazily so the rest of the package (and the unit tests) work without pyniryo.
     from pyniryo import NiryoRobot
     return NiryoRobot()
@@ -71,7 +90,7 @@ class Ned1ArmDriver(BaseArmDriver):
         safety_margin_rad: float = 0.02,
         max_step_rad: float | None = 0.5,
         joint_limits: tuple[JointLimit, ...] = NED1_JOINT_LIMITS,
-        client_factory: Callable[[], object] = _default_client_factory,
+        client_factory: Callable[[], _NiryoClient] = _default_client_factory,
         logger: logging.Logger | None = None,
     ):
         """
@@ -101,7 +120,7 @@ class Ned1ArmDriver(BaseArmDriver):
         self._client_factory = client_factory
         self._log = logger or logging.getLogger(self.__class__.__name__)
 
-        self._robot = None
+        self._robot: _NiryoClient | None = None
         self._io_lock = threading.Lock()          # Serializes every TCP call.
         self._state_lock = threading.Lock()       # Protects the cached state below.
         self._last_positions = [0.0] * self.NUM_JOINTS
@@ -121,17 +140,17 @@ class Ned1ArmDriver(BaseArmDriver):
                 robot.connect(self.ip_address)
                 self._robot = robot
 
-                if self._robot.need_calibration():
+                if robot.need_calibration():
                     if not self.auto_calibrate:
                         self._fail("Robot needs calibration and auto_calibrate is disabled.")
                         self._close_quietly()
                         return False
                     self._log.info("Running automatic calibration (the arm will move)...")
-                    self._robot.calibrate_auto()
+                    robot.calibrate_auto()
 
                 # Learning mode leaves the motors without torque; motion requires it off.
-                self._robot.set_learning_mode(False)
-                self._robot.set_arm_max_velocity(int(self.velocity_percent))
+                robot.set_learning_mode(False)
+                robot.set_arm_max_velocity(int(self.velocity_percent))
                 positions = self._read_joints_locked()
 
             self._set_positions_cache(positions)
@@ -140,7 +159,7 @@ class Ned1ArmDriver(BaseArmDriver):
             self.last_error = None
             self._log.info(f"Ned1 ready. Joints (rad): {self._format(positions)}")
             return True
-        except Exception as exc:  # pyniryo raises several unrelated exception types
+        except Exception as exc:  # noqa: BLE001 - pyniryo raises several unrelated exception types
             self._fail(f"Connection failed: {exc}")
             self._close_quietly()
             return False
@@ -180,13 +199,17 @@ class Ned1ArmDriver(BaseArmDriver):
             if self._estop_latched:  # Latched while waiting for the lock.
                 self._fail("Emergency stop latched. Command dropped.")
                 return False
+            robot = self._robot  # May have been closed by disconnect() while waiting for the lock.
+            if robot is None:
+                self._fail("Driver not connected. Command refused.")
+                return False
             with self._state_lock:
                 self._is_moving = True
             try:
                 self._log.info(f"Moving to (rad): {self._format(target)}")
-                self._robot.move_joints(target)
+                robot.move_joints(target)
                 positions = self._read_joints_locked()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - pyniryo raises unrelated exception types
                 self._on_exception("Motion failed", exc)
                 return False
             finally:
@@ -208,7 +231,7 @@ class Ned1ArmDriver(BaseArmDriver):
         if self.is_connected and self._robot is not None and self._io_lock.acquire(blocking=False):
             try:
                 self._set_positions_cache(self._read_joints_locked())
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - pyniryo raises unrelated exception types
                 self._on_exception("Joint read failed", exc)
             finally:
                 self._io_lock.release()
@@ -258,12 +281,16 @@ class Ned1ArmDriver(BaseArmDriver):
         if not self.is_connected or self._estop_latched:
             return False
         with self._io_lock:
+            robot = self._robot  # May have been closed by disconnect() while waiting for the lock.
+            if robot is None:
+                self._fail("Driver not connected. Command refused.")
+                return False
             with self._state_lock:
                 self._is_moving = True
             try:
-                self._robot.move_to_home_pose()
+                robot.move_to_home_pose()
                 positions = self._read_joints_locked()
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - pyniryo raises unrelated exception types
                 self._on_exception("Home motion failed", exc)
                 return False
             finally:
@@ -278,7 +305,10 @@ class Ned1ArmDriver(BaseArmDriver):
     def _read_joints_locked(self) -> list[float]:
         # pyniryo 1.0.5 returns a list of floats; newer versions return a JointsPosition.
         # Both are iterable.
-        positions = [float(v) for v in self._robot.get_joints()]
+        robot = self._robot
+        if robot is None:
+            raise RuntimeError("Driver not connected.")
+        positions = [float(v) for v in robot.get_joints()]
         if len(positions) != self.NUM_JOINTS:
             raise RuntimeError(f"Robot returned {len(positions)} joints.")
         return positions
@@ -288,11 +318,12 @@ class Ned1ArmDriver(BaseArmDriver):
             self._last_positions = list(positions)
 
     def _close_quietly(self) -> None:
-        if self._robot is not None:
+        robot = self._robot
+        if robot is not None:
             try:
-                self._robot.close_connection()
-            except Exception:
-                pass
+                robot.close_connection()
+            except Exception as exc:  # noqa: BLE001 - closing a dead link may raise anything
+                self._log.debug(f"close_connection failed (ignored): {exc}")
         self._robot = None
         self.is_connected = False
 
