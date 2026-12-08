@@ -22,6 +22,7 @@ planning / control ──► /joint_commands (Float32MultiArray, rad)
 | `sutura/drivers/ned1_driver.py` | Implementação de `BaseArmDriver` para o Ned1 |
 | `sutura/drivers/joint_limits.py` | Limites das juntas do Ned1 e validação dos comandos |
 | `sutura/drivers/arm_driver_node.py` | Nó ROS 2: tópicos, serviços, thread de execução |
+| `sutura/utils/ned1_kinematics.py` | Cinemática direta do Ned1 (posição da ponta em mm); derivação em `docs/drivers/ned1_cinematica.md` |
 | `sutura/drivers/ned1_smoke_test.py` | Teste no hardware sem ROS: erro por junta, acomodação, repetições, PASS/FAIL e CSV |
 | `test/test_ned1_driver.py` | Testes unitários com um robô simulado |
 | `test/test_ned1_pyniryo_client.py` | Testes com o cliente real do pyniryo 1.0.5 contra um servidor TCP falso (pulados se o pyniryo não estiver instalado) |
