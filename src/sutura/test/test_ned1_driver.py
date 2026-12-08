@@ -1,3 +1,4 @@
+import logging
 import math
 import threading
 
@@ -283,18 +284,27 @@ def test_home_motion_lost_link():
 # ----------------------------------------------------------------------
 # Client closed concurrently / close failures (DRIVER-07)
 # ----------------------------------------------------------------------
-def test_close_failure_is_logged_at_debug_and_not_raised(caplog):
-    driver, robot = make_driver()
+def test_close_failure_is_logged_at_debug_and_not_raised():
+    # A private Logger object (not in logging's registry) with its own handler: unlike caplog on the
+    # named logger, it cannot be disabled or reconfigured by other plugins in the same pytest run.
+    records = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+
+    logger = logging.Logger("test_ned1_close_failure", level=logging.DEBUG)  # noqa: LOG001 - private on purpose
+    logger.addHandler(Collect())
+    driver, robot = make_driver(logger=logger)
     assert driver.connect()
 
     def broken_close():
         raise OSError("socket already dead")
 
     robot.close_connection = broken_close
-    with caplog.at_level("DEBUG", logger="Ned1ArmDriver"):
-        driver.disconnect()  # must not raise
+    driver.disconnect()  # must not raise
     assert not driver.is_connected
-    assert any("close_connection failed (ignored): socket already dead" in r.getMessage() for r in caplog.records)
+    assert "close_connection failed (ignored): socket already dead" in records
 
 
 def test_home_refused_if_the_client_was_closed_while_waiting_for_the_lock():
