@@ -1,3 +1,4 @@
+import logging
 import math
 import threading
 
@@ -278,3 +279,60 @@ def test_home_motion_lost_link():
     robot.raise_on['move_to_home_pose'] = HostNotReachableException("down")
     assert not driver.move_to_home()
     assert not driver.is_connected
+
+
+# ----------------------------------------------------------------------
+# Client closed concurrently / close failures (DRIVER-07)
+# ----------------------------------------------------------------------
+def test_close_failure_is_logged_at_debug_and_not_raised():
+    # A private Logger object (not in logging's registry) with its own handler: unlike caplog on the
+    # named logger, it cannot be disabled or reconfigured by other plugins in the same pytest run.
+    records = []
+
+    class Collect(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+
+    logger = logging.Logger("test_ned1_close_failure", level=logging.DEBUG)  # noqa: LOG001 - private on purpose
+    logger.addHandler(Collect())
+    driver, robot = make_driver(logger=logger)
+    assert driver.connect()
+
+    def broken_close():
+        raise OSError("socket already dead")
+
+    robot.close_connection = broken_close
+    driver.disconnect()  # must not raise
+    assert not driver.is_connected
+    assert "close_connection failed (ignored): socket already dead" in records
+
+
+def test_home_refused_if_the_client_was_closed_while_waiting_for_the_lock():
+    driver, robot = make_driver()
+    assert driver.connect()
+    driver._robot = None  # what disconnect() leaves behind; is_connected is still True here
+    assert driver.move_to_home() is False
+    assert "not connected" in driver.last_error
+    assert not driver.is_moving
+    assert ('move_to_home_pose',) not in robot.calls
+
+
+def test_motion_refused_if_the_client_was_closed_while_waiting_for_the_lock():
+    driver, robot = make_driver()
+    assert driver.connect()
+    results = []
+    driver._io_lock.acquire()  # a long call is in progress
+    worker = threading.Thread(
+        target=lambda: results.append(driver.set_joint_positions([0.1, 0.3, -1.3, 0.0, 0.0, 0.0])))
+    worker.start()
+    try:
+        threading.Event().wait(0.2)  # let the worker pass the connected checks and block on the lock
+        driver._robot = None
+    finally:
+        driver._io_lock.release()
+    worker.join(timeout=2.0)
+    assert not worker.is_alive()
+    assert results == [False]
+    assert "not connected" in driver.last_error
+    assert not driver.is_moving
+    assert not any(call[0] == 'move_joints' for call in robot.calls)
