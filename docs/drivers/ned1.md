@@ -26,6 +26,7 @@ planning / control ──► /joint_commands (Float32MultiArray, rad)
 | `test/test_ned1_driver.py` | Testes unitários com um robô simulado |
 | `test/test_ned1_pyniryo_client.py` | Testes com o cliente real do pyniryo 1.0.5 contra um servidor TCP falso (pulados se o pyniryo não estiver instalado) |
 | `test/test_arm_driver_node.py` | Testes da trava de emergência do nó com o driver mock (pulados se o rclpy não estiver disponível) |
+| `test/test_node_shutdown.py` | Ctrl+C (SIGINT) em `arm_driver_node` e `planning_node`: saída com código 0 e sem traceback (processo filho; pulado sem rclpy e no Windows) |
 | `test/test_mock_driver.py` | Testes do `MockArmDriver` (`move_to_home`) |
 | `test/test_ned1_smoke_test.py` | Testes do smoke test com um driver falso (sem rede, sem robô, sem pyniryo) |
 
