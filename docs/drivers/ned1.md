@@ -22,9 +22,10 @@ planning / control ──► /joint_commands (Float32MultiArray, rad)
 | `sutura/drivers/ned1_driver.py` | Implementação de `BaseArmDriver` para o Ned1 |
 | `sutura/drivers/joint_limits.py` | Limites das juntas do Ned1 e validação dos comandos |
 | `sutura/drivers/arm_driver_node.py` | Nó ROS 2: tópicos, serviços, thread de execução |
-| `sutura/drivers/ned1_smoke_test.py` | Teste no hardware sem ROS |
+| `sutura/drivers/ned1_smoke_test.py` | Teste no hardware sem ROS: erro por junta, acomodação, repetições, PASS/FAIL e CSV |
 | `test/test_ned1_driver.py` | Testes unitários com um robô simulado |
 | `test/test_ned1_pyniryo_client.py` | Testes com o cliente real do pyniryo 1.0.5 contra um servidor TCP falso (pulados se o pyniryo não estiver instalado) |
+| `test/test_ned1_smoke_test.py` | Testes do smoke test com um driver falso (sem rede, sem robô, sem pyniryo) |
 
 ## Restrições do hardware (importante)
 
@@ -80,9 +81,24 @@ python3 -m pytest src/sutura/test/test_ned1_driver.py src/sutura/test/test_ned1_
 1. Braço em área livre, sem ferramenta, interruptor de energia ao alcance. O robô da equipe estava com `calibration_needed: true`: a conexão calibra sozinha (`arm.ned1.auto_calibrate: true`) e o braço se move durante a calibração.
 2. Teste sem ROS (move uma junta 0,1 rad e volta, pedindo confirmação a cada passo):
    ```bash
-   ros2 run sutura ned1_smoke_test --joint 1 --delta 0.1 --velocity 10
+   ros2 run sutura ned1_smoke_test --ip 10.10.10.10 --joint 1 --delta 0.1 --velocity 10 \
+       --settle 1.0 --samples 5 --repeat 3 --csv j1.csv
    ```
-   O erro final de cada junta deve ficar abaixo de ~0,01 rad.
+   Para cada movimento (ida e volta, em cada ciclo) o script imprime o erro de cada junta (lido menos alvo, em rad):
+   - logo depois que o comando bloqueante retorna (erro com sinal);
+   - depois de `--settle` segundos, em `--samples` leituras espaçadas de 0,2 s: erro médio e erro máximo em módulo, com `*` na junta de maior erro.
+
+   Resultado final: `PASS` se o erro máximo (em módulo, após a acomodação) da junta movida for **menor** que `--tolerance` em todos os movimentos, senão `FAIL`. O erro das outras juntas é mostrado, mas não decide o resultado. A leitura imediata também não decide: serve para ver se o erro diminui com o tempo.
+
+   | Opção | Padrão | Descrição |
+   |---|---|---|
+   | `--settle` | 1.0 | Segundos de espera depois de cada movimento, antes das leituras |
+   | `--samples` | 5 | Leituras depois da espera (espaçadas de 0,2 s) |
+   | `--repeat` | 1 | Ciclos de ida e volta |
+   | `--tolerance` | 0.01 | Limiar do PASS, em rad (CONFIRMAR: ainda não validado no hardware) |
+   | `--csv ARQUIVO` | - | Grava uma linha por leitura: ciclo, fase (`out`/`back`), tipo (`immediate`/`settled`), tempo desde o envio do comando, tempo desde o fim do movimento, 6 posições lidas e 6 alvos |
+
+   Código de saída: `0` PASS, `2` FAIL, `1` erro de conexão, de movimento, de argumento ou perda do link durante a medição (nesse caso não há veredito, porque o driver devolveria posições antigas). Erros de uso (`argparse`) também saem com `1`, para que `2` signifique só FAIL.
 3. Teste com ROS, ajustando `arm.type: "ned1"` em `config/sutura_params.yaml`:
    ```bash
    ros2 run sutura arm_driver_node --ros-args --params-file install/sutura/share/sutura/config/sutura_params.yaml
