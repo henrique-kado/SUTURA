@@ -98,6 +98,47 @@ def test_validate_rejects_out_of_range_and_margin():
         validate_joint_command([0.0, upper_j2 - 0.01, 0, 0, 0, 0], NED1_JOINT_LIMITS, safety_margin_rad=0.05)
 
 
+# Limits of robot software 3.1.1, degrees
+# (ned_ros tag v3.1.1, niryo_ned_param.urdf.xacro lines 9-20).
+V3_1_1_LIMITS_DEG = [
+    (-170.0, 170.0), (-120.0, 35.0), (-77.0, 90.0),
+    (-120.0, 120.0), (-100.0, 55.0), (-145.0, 145.0),
+]
+
+
+def test_limits_never_exceed_the_robot_software_3_1_1_limits():
+    for limit, (low, high) in zip(NED1_JOINT_LIMITS, V3_1_1_LIMITS_DEG, strict=True):
+        assert math.degrees(limit.lower) >= low - 1e-9, limit.name
+        assert math.degrees(limit.upper) <= high + 1e-9, limit.name
+
+
+def test_joint_5_limit_is_the_3_1_1_limit():
+    j5 = NED1_JOINT_LIMITS[4]
+    assert math.degrees(j5.lower) == pytest.approx(-100.0)
+    assert math.degrees(j5.upper) == pytest.approx(55.0)
+
+
+def test_validate_joint_5_rejects_56_degrees_and_accepts_54_without_margin():
+    at = math.radians
+    validate_joint_command([0, 0, 0, 0, at(54), 0], NED1_JOINT_LIMITS)
+    with pytest.raises(JointCommandError, match="joint_5"):
+        validate_joint_command([0, 0, 0, 0, at(56), 0], NED1_JOINT_LIMITS)
+    with pytest.raises(JointCommandError, match="joint_5"):
+        validate_joint_command([0, 0, 0, 0, at(-101), 0], NED1_JOINT_LIMITS)
+
+
+def test_driver_default_margin_on_joint_5():
+    # Default margin 0.02 rad (1.15 deg): the usable upper limit of joint_5 is about 53.85 deg.
+    robot = FakeNiryoRobot()
+    driver, robot = make_driver(robot, max_step_rad=None)
+    assert driver.connect()
+    assert driver.set_joint_positions([0.0, 0.3, -1.3, 0.0, math.radians(53), 0.0])
+    robot.calls.clear()
+    assert not driver.set_joint_positions([0.0, 0.3, -1.3, 0.0, math.radians(54), 0.0])
+    assert not driver.set_joint_positions([0.0, 0.3, -1.3, 0.0, math.radians(56), 0.0])
+    assert not any(call[0] == 'move_joints' for call in robot.calls)
+
+
 def test_validate_rejects_nan_wrong_length_and_large_step():
     with pytest.raises(JointCommandError):
         validate_joint_command([math.nan] + [0.0] * 5, NED1_JOINT_LIMITS)

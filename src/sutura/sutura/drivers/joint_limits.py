@@ -20,14 +20,20 @@ def _deg(value: float) -> float:
     return math.radians(value)
 
 
-# Niryo Ned (Ned1) limits, taken from niryo_robot_description/urdf/ned/niryo_ned_param.urdf.xacro.
+# Niryo Ned (Ned1) limits: the intersection of two sources, so that a command accepted here is
+# never beyond the limits of the team's robot software (3.1.1).
+#  * Robot software v3.1.1: github.com/NiryoRobotics/ned_ros, tag v3.1.1 (commit 713014e),
+#    niryo_robot_description/urdf/ned/niryo_ned_param.urdf.xacro, lines 9-20, in degrees:
+#    j1 [-170, 170], j2 [-120, 35], j3 [-77, 90], j4 [-120, 120], j5 [-100, 55], j6 [-145, 145].
+#  * The values used before (ned_ros master), kept wherever they are narrower: j2, j3, j4 and j6.
+# Only joint_5 differs from the earlier values: [-110.01, 60.17] was wider than the v3.1.1 limit.
 # A safety margin is applied on top of these by the driver (see `safety_margin_rad`).
 NED1_JOINT_LIMITS: tuple[JointLimit, ...] = (
     JointLimit('joint_1', _deg(-170.00), _deg(170.00)),
     JointLimit('joint_2', _deg(-109.44), _deg(34.96)),
     JointLimit('joint_3', _deg(-76.78), _deg(89.96)),
     JointLimit('joint_4', _deg(-119.75), _deg(119.75)),
-    JointLimit('joint_5', _deg(-110.01), _deg(60.17)),
+    JointLimit('joint_5', _deg(-100.00), _deg(55.00)),
     JointLimit('joint_6', _deg(-144.96), _deg(144.96)),
 )
 
