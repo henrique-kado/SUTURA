@@ -98,7 +98,7 @@ def test_wrong_offset_length_raises_value_error():
         forward_kinematics(HOME, (0.0, 0.0))
 
 
-# --- checks of the equations derived in docs/drivers/ned1_cinematica.md -------------------
+# --- checks of the equations derived in docs/drivers/ned1_kinematics.md -------------------
 
 def _rpy_closed_form(phi, theta, psi):
     """Developed form of R(phi, theta, psi), Jaulin INMOOC eq. (2.1)."""

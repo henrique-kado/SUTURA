@@ -18,7 +18,7 @@ translation is in millimetres (project convention: positions in mm, angles in ra
 The joint_6 axis is the x axis of ``tool_link``: a tool offset along x stays still when joint_6
 turns, an offset along y or z does not.
 
-The derivation of the equations is in ``docs/drivers/ned1_cinematica.md``.
+The derivation of the equations is in ``docs/drivers/ned1_kinematics.md``.
 """
 
 from __future__ import annotations
