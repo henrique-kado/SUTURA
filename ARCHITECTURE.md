@@ -364,7 +364,7 @@ Este é o contrato que todo driver de braço deve implementar:
 #### 6.5.2 Implementações atuais
 
 - **`MakiinaArmDriver`**: escrito para o braço MAKIINA via CAN (`can0`). Hoje só **simula**: imprime as mensagens de CAN, guarda as posições comandadas e retorna torques fixos.
-- **`MockArmDriver`**: simulação silenciosa. Copia os comandos para o estado e retorna torques de 0.1. O `emergency_stop` mantém a posição atual.
+- **`MockArmDriver`**: simulação silenciosa. Copia os comandos para o estado e retorna torques de 0.1. O `emergency_stop` mantém a posição atual. Tem `move_to_home()` (pose `[0, 0.3, -1.3, 0, 0, 0]`, a mesma do pyniryo 1.0.5) e não tem trava de emergência própria: a trava fica no `arm_driver_node`.
 
 > **Planejado:** como o braço passou a ser o **Ned1**, os drivers serão substituídos. A interface `BaseArmDriver` permite trocar a implementação sem alterar os demais nós.
 
@@ -375,7 +375,7 @@ Este é o contrato que todo driver de braço deve implementar:
 - Assina `/joint_commands` e repassa os comandos para `driver.set_joint_positions()`.
 - A cada 0.1 s (10 Hz), publica `/joint_states` com posições e esforços.
 - Em `destroy_node()`, chama `driver.disconnect()`.
-- `emergency_stop()` ainda não é exposto via ROS.
+- Serviços `/sutura/arm/emergency_stop`, `/sutura/arm/reset_emergency_stop` e `/sutura/arm/home` (`std_srvs/Trigger`). A trava de emergência pertence ao nó e vale para qualquer driver: com ela ligada, comandos e home são recusados e `/sutura/hardware_status` publica `ESTOP`. Detalhes em `docs/drivers/ned1.md`.
 
 ---
 

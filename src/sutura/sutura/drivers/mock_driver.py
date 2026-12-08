@@ -1,5 +1,8 @@
 from sutura.drivers.base_driver import BaseArmDriver
 
+# Same pose as pyniryo 1.0.5 `move_to_home_pose` for the Ned1 (rad).
+HOME = [0.0, 0.3, -1.3, 0.0, 0.0, 0.0]
+
 
 class MockArmDriver(BaseArmDriver):
     """
@@ -26,6 +29,12 @@ class MockArmDriver(BaseArmDriver):
             return False
         # Simulate the robotic arm moving to the desired positions
         self._current_positions = list(joint_angles)
+        return True
+
+    def move_to_home(self) -> bool:
+        if not self.is_connected or self.num_joints != len(HOME):
+            return False
+        self._current_positions = list(HOME)
         return True
 
     def get_joint_positions(self) -> list[float]:

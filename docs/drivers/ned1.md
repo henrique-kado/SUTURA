@@ -25,6 +25,8 @@ planning / control ──► /joint_commands (Float32MultiArray, rad)
 | `sutura/drivers/ned1_smoke_test.py` | Teste no hardware sem ROS: erro por junta, acomodação, repetições, PASS/FAIL e CSV |
 | `test/test_ned1_driver.py` | Testes unitários com um robô simulado |
 | `test/test_ned1_pyniryo_client.py` | Testes com o cliente real do pyniryo 1.0.5 contra um servidor TCP falso (pulados se o pyniryo não estiver instalado) |
+| `test/test_arm_driver_node.py` | Testes da trava de emergência do nó com o driver mock (pulados se o rclpy não estiver disponível) |
+| `test/test_mock_driver.py` | Testes do `MockArmDriver` (`move_to_home`) |
 | `test/test_ned1_smoke_test.py` | Testes do smoke test com um driver falso (sem rede, sem robô, sem pyniryo) |
 
 ## Restrições do hardware (importante)
@@ -45,6 +47,26 @@ planning / control ──► /joint_commands (Float32MultiArray, rad)
 - Velocidade limitada a `velocity_percent` (padrão 20 %).
 - Valores `NaN`/infinito e vetores com tamanho errado são rejeitados.
 - `/sutura/arm/home` vai para a pose fixa `[0, 0.3, -1.3, 0, 0, 0]` (a pose home do pyniryo 1.0.5) e não passa por `max_step_rad`: de uma pose distante o movimento pode ser grande.
+
+## Trava de emergência (no nó)
+
+A trava pertence ao `arm_driver_node` e vale para qualquer driver (`mock`, `makiina`, `ned1`), inclusive os que não têm trava própria. Um driver que tem trava (o Ned1: `estop_latched`, `reset_emergency_stop`) continua com ela, e o nó consulta as duas.
+
+- `/sutura/arm/emergency_stop`: liga a trava do nó, descarta os comandos da fila e chama `driver.emergency_stop()`. Responde sucesso porque a trava do nó foi ligada; se o driver falhar ao parar, a mensagem avisa.
+- Com a trava ligada: `/joint_commands` é ignorado (log `Command ignored: emergency stop latched.`), `/sutura/arm/home` responde `success=False`, um comando que já estava na fila ou foi retirado dela pela thread de execução é descartado (`Command dropped: emergency stop latched.`) e `/sutura/hardware_status` publica `ESTOP`.
+- `/sutura/arm/reset_emergency_stop`: desliga a trava do nó e chama `driver.reset_emergency_stop()` se o driver tiver. Responde sucesso nos dois casos; responde `success=False` só se o próprio driver continuar travado.
+- Limitação: um movimento já em execução dentro do driver não pode ser interrompido por software (ver restrição 4). Entre a thread de execução ler a trava e o driver começar o movimento há uma janela mínima, sem lock, porque a chamada do driver bloqueia.
+- O `MockArmDriver` tem `move_to_home()` (pose `[0, 0.3, -1.3, 0, 0, 0]`) e propositalmente não tem trava própria: os testes provam que a trava do nó basta.
+
+Roteiro sem braço (`arm.type:=mock`, o padrão):
+```bash
+ros2 run sutura arm_driver_node
+ros2 service call /sutura/arm/home std_srvs/srv/Trigger                      # success=True; /joint_states = pose home
+ros2 topic pub --once /joint_commands std_msgs/msg/Float32MultiArray "{data: [0.1, 0.3, -1.3, 0.0, 0.0, 0.0]}"
+ros2 service call /sutura/arm/emergency_stop std_srvs/srv/Trigger           # status ESTOP
+ros2 topic pub --once /joint_commands std_msgs/msg/Float32MultiArray "{data: [0.2, 0.3, -1.3, 0.0, 0.0, 0.0]}"  # recusado
+ros2 service call /sutura/arm/reset_emergency_stop std_srvs/srv/Trigger     # success=True; status READY
+```
 
 ## Instalação
 

@@ -27,14 +27,24 @@ class ArmDriverNode(Node):
     Services (std_srvs/Trigger):
         /sutura/arm/emergency_stop
         /sutura/arm/reset_emergency_stop
-        /sutura/arm/home               (Ned1 only)
+        /sutura/arm/home               (drivers with move_to_home: Ned1, mock)
 
     Drivers such as Ned1 block during motion, so commands are executed by a worker
     thread and never inside a ROS callback.
+
+    Emergency stop: the latch belongs to the node, so it works with any driver (mock, makiina,
+    ned1), including those without a latch of their own. A driver that has one (`estop_latched`,
+    `reset_emergency_stop`, as Ned1) keeps it and is consulted too. While latched, new commands
+    and home requests are refused, queued commands are dropped and the status is ESTOP. Limitation:
+    a motion already running inside the driver cannot be interrupted by software.
     """
 
     def __init__(self):
         super().__init__('arm_driver_node')
+
+        # Written by the service callbacks, read by the callbacks and the worker thread.
+        self._estop_lock = threading.Lock()
+        self._estop_latched = False
 
         # ----------------------------------------------------------------------
         # 1. Parameters
@@ -123,7 +133,7 @@ class ArmDriverNode(Node):
         if not self._connected:
             self.get_logger().warn("Command ignored: driver not connected.")
             return
-        if getattr(self.driver, 'estop_latched', False):
+        if self._is_estop_latched():
             self.get_logger().warn("Command ignored: emergency stop latched.")
             return
         try:
@@ -137,6 +147,10 @@ class ArmDriverNode(Node):
                 kind, target = self._commands.get(timeout=0.1)
             except queue.Empty:
                 continue
+            # The stop may have arrived after this item was queued or even dequeued.
+            if self._is_estop_latched():
+                self.get_logger().warn("Command dropped: emergency stop latched.")
+                continue
             try:
                 ok = self.driver.move_to_home() if kind == 'home' else self.driver.set_joint_positions(target)
             except Exception as exc:  # A driver bug must not kill the worker thread.
@@ -145,6 +159,12 @@ class ArmDriverNode(Node):
             if not ok:
                 reason = getattr(self.driver, 'last_error', None) or 'unknown error'
                 self.get_logger().error(f"Command failed: {reason}")
+
+    def _is_estop_latched(self) -> bool:
+        """True if the node latch or the driver's own latch (if it has one) is on."""
+        with self._estop_lock:
+            node_latched = self._estop_latched
+        return node_latched or bool(getattr(self.driver, 'estop_latched', False))
 
     def _drain_commands(self) -> None:
         while True:
@@ -157,22 +177,35 @@ class ArmDriverNode(Node):
     # Services
     # ------------------------------------------------------------------
     def _estop_callback(self, _request, response):
+        # Latch first, so that the worker refuses anything it dequeues from now on.
+        with self._estop_lock:
+            self._estop_latched = True
         self._drain_commands()
-        if self.driver is not None:
-            self.driver.emergency_stop()
-        response.success = True
+        response.success = True  # The node latch is on whatever the driver does below.
         response.message = "Emergency stop latched."
+        if self.driver is not None:
+            try:
+                self.driver.emergency_stop()
+            except Exception as exc:
+                self.get_logger().error(f"Driver emergency_stop raised {type(exc).__name__}: {exc}")
+                response.message += f" WARNING: driver stop failed: {exc}"
         if getattr(self.driver, 'is_moving', False):
             response.message += " WARNING: current motion cannot be interrupted by software."
         return response
 
     def _reset_estop_callback(self, _request, response):
+        with self._estop_lock:
+            self._estop_latched = False
         reset = getattr(self.driver, 'reset_emergency_stop', None)
-        if reset is None:
+        if reset is not None:
+            try:
+                reset()
+            except Exception as exc:
+                self.get_logger().error(f"Driver reset_emergency_stop raised {type(exc).__name__}: {exc}")
+        if self._is_estop_latched():
             response.success = False
-            response.message = "Driver has no emergency stop latch."
+            response.message = "Emergency stop still latched by the driver."
             return response
-        reset()
         response.success = True
         response.message = "Emergency stop reset."
         return response
@@ -183,7 +216,7 @@ class ArmDriverNode(Node):
             response.success = False
             response.message = "Home not available for this driver."
             return response
-        if getattr(self.driver, 'estop_latched', False):
+        if self._is_estop_latched():
             response.success = False
             response.message = "Emergency stop latched."
             return response
@@ -216,7 +249,7 @@ class ArmDriverNode(Node):
         self.joint_state_pub.publish(msg)
 
     def _current_status(self) -> str:
-        if getattr(self.driver, 'estop_latched', False):
+        if self._is_estop_latched():
             return 'ESTOP'
         if getattr(self.driver, 'is_moving', False):
             return 'MOVING'
