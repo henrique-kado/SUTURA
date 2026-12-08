@@ -30,6 +30,30 @@ POSE_A = [0.1, 0.3, -1.3, 0.0, 0.0, 0.0]
 POSE_B = [0.2, 0.3, -1.3, 0.0, 0.0, 0.0]
 
 
+class LoggerSpy:
+    """Records log messages (the real rclpy logger keeps none)."""
+
+    def __init__(self):
+        self.lines = []
+
+    def _add(self, level, message):
+        self.lines.append((level, message))
+
+    def debug(self, message, *args, **kwargs):
+        self._add('DEBUG', message)
+
+    def info(self, message, *args, **kwargs):
+        self._add('INFO', message)
+
+    def warn(self, message, *args, **kwargs):
+        self._add('WARN', message)
+
+    warning = warn
+
+    def error(self, message, *args, **kwargs):
+        self._add('ERROR', message)
+
+
 class JointStateSpy:
     def __init__(self):
         self.published = []
@@ -51,6 +75,8 @@ def ros_context():
 def node():
     n = ArmDriverNode()  # arm.type defaults to 'mock'
     n.joint_state_pub = JointStateSpy()
+    spy = LoggerSpy()
+    n.get_logger = lambda: spy  # the node calls self.get_logger() every time
     yield n
     n.destroy_node()
 
