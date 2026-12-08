@@ -41,6 +41,21 @@ planning / control ──► /joint_commands (Float32MultiArray, rad)
 7. **Queda do link:** se o pyniryo sinalizar `HostNotReachableException`, `ClientNotConnectedException` ou `InvalidAnswerException` (ou um `OSError`), o driver passa a `is_connected = False`, o nó publica `DISCONNECTED` e para de publicar `/joint_states`, para que posições antigas não passem por atuais. Não há reconexão automática: reinicie o nó. Uma recusa do robô (`NiryoRobotException`, "Command KO") mantém a conexão.
 8. **Sem timeout depois de conectar:** o pyniryo 1.0.5 usa timeout de 5 s só no `connect`; depois o socket fica sem timeout. Se o robô sumir sem fechar a conexão (cabo desconectado, queda de energia), uma chamada em andamento pode bloquear sem limite, e `disconnect()` e o encerramento do nó esperam por ela. Nos testes reais, deixe o interruptor ao alcance e, se o nó travar, encerre o processo. CONFIRMAR no DRIVER-02.
 
+## Limites de junta
+
+Os limites de `joint_limits.py` nunca ultrapassam os do software 3.1.1 do robô da equipe (ned_ros, tag `v3.1.1`, commit `713014e`, arquivo `niryo_robot_description/urdf/ned/niryo_ned_param.urdf.xacro`, linhas 9 a 20). Para cada junta vale a interseção entre os limites usados antes e os da v3.1.1. A margem de segurança (`safety_margin_rad`, padrão 0,02 rad ≈ 1,15°) é aplicada por cima, nos dois lados.
+
+| Junta | Limite no driver (°) | Limite v3.1.1 (°) | Limite útil com margem padrão (°) |
+|---|---|---|---|
+| joint_1 | -170,00 a 170,00 | -170 a 170 | -168,85 a 168,85 |
+| joint_2 | -109,44 a 34,96 | -120 a 35 | -108,29 a 33,81 |
+| joint_3 | -76,78 a 89,96 | -77 a 90 | -75,63 a 88,81 |
+| joint_4 | -119,75 a 119,75 | -120 a 120 | -118,60 a 118,60 |
+| joint_5 | -100,00 a 55,00 | -100 a 55 | -98,85 a 53,85 |
+| joint_6 | -144,96 a 144,96 | -145 a 145 | -143,81 a 143,81 |
+
+Só a `joint_5` mudou (DRIVER-09): o limite anterior, -110,01° a 60,17°, era mais largo que o da v3.1.1. Com a margem padrão, 54° na `joint_5` é rejeitado (o máximo útil é 53,85°); 54° só passa com `safety_margin_rad = 0`.
+
 ## Segurança embutida no driver
 
 - Comandos fora dos limites são **rejeitados**, nunca saturados.
@@ -168,6 +183,6 @@ ros2 run niryo_ned_ros2_driver ros2_driver --ros-args \
 
 ## Próximos passos sugeridos
 
-- Verificar os limites de `joint_limits.py` com o firmware real do robô (vêm do URDF `ned` atual da Niryo).
+- Verificar os limites de `joint_limits.py` no robô real (já respeitam o URDF da v3.1.1; falta confirmar fisicamente os cursos).
 - Decidir a fonte de medição de força, já que o Ned1 não fornece torque.
 - Avaliar, para movimentos finos de sutura, o envio de trajetórias completas (`execute_trajectory_from_poses_and_joints`) em vez de pontos isolados, evitando paradas entre waypoints.
